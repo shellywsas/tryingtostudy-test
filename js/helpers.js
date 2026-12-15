@@ -94,12 +94,52 @@ const DAYS_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי
         const getNextSaturdayNight = getNextSaturday22PM;
         const getLastSaturdayNight = getLastSaturday22PM;
 
+        const getWeekStartSundayMidnight = (nowInput) => {
+            const now = nowInput instanceof Date ? new Date(nowInput.getTime()) : new Date(nowInput || Date.now());
+            const d = now.getDay(); // 0 = Sunday, ..., 6 = Saturday
+            const start = new Date(now);
+            start.setDate(now.getDate() - d);
+            start.setHours(0, 0, 0, 0);
+            return start.getTime();
+        };
+
+        const getEffectiveWeeklyStudyHours = (userData, nowInput) => {
+            if (!userData) return 0;
+            const now = typeof nowInput === 'number' ? nowInput : (nowInput instanceof Date ? nowInput.getTime() : Date.now());
+            const weekStart = getWeekStartSundayMidnight(now);
+            const weekEnd = weekStart + (7 * 24 * 3600000) - 1;
+            const tasks = userData.tasks || [];
+            const totalHours = tasks.filter(t => {
+                if (!t || (!t.completed && !t.completedAt) || t.givenUp || !t.studyDurationHours) return false;
+                const dateStr = t.completedAt || (t.completed ? (t.dueDate || t.createdAt) : null);
+                if (!dateStr) return false;
+                const dTime = new Date(dateStr).getTime();
+                return !isNaN(dTime) && dTime >= weekStart && dTime <= weekEnd;
+            }).reduce((sum, t) => sum + (Number(t.studyDurationHours) || 0), 0);
+            return totalHours > 0 ? parseFloat(totalHours.toFixed(2)) : 0;
+        };
+
+        const formatStudyHoursHe = (hours) => {
+            const num = Number(hours) || 0;
+            if (num <= 0) return '0 שע׳';
+            const totalMins = Math.round(num * 60);
+            if (totalMins <= 0) return '0 שע׳';
+            const h = Math.floor(totalMins / 60);
+            const m = totalMins % 60;
+            if (h > 0 && m > 0) return `${h} שע׳ ${m} דק׳`;
+            if (h > 0) return `${h} שע׳`;
+            return `${m} דק׳`;
+        };
+
         if (typeof window !== 'undefined') {
             window.getNextSaturday22PM = getNextSaturday22PM;
             window.getLastSaturday22PM = getLastSaturday22PM;
             window.getNextSaturdayMidnight = getNextSaturdayMidnight;
             window.getLastSaturdayMidnight = getLastSaturdayMidnight;
             window.getEffectiveWeeklyPoints = getEffectiveWeeklyPoints;
+            window.getWeekStartSundayMidnight = getWeekStartSundayMidnight;
+            window.getEffectiveWeeklyStudyHours = getEffectiveWeeklyStudyHours;
+            window.formatStudyHoursHe = formatStudyHoursHe;
             window.getNextSaturdayNight = getNextSaturdayNight;
             window.getLastSaturdayNight = getLastSaturdayNight;
         }
@@ -743,6 +783,9 @@ const DAYS_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי
                 getNextSaturdayMidnight,
                 getLastSaturdayMidnight,
                 getEffectiveWeeklyPoints,
+                getWeekStartSundayMidnight,
+                getEffectiveWeeklyStudyHours,
+                formatStudyHoursHe,
                 getNextSaturdayNight,
                 getLastSaturdayNight
             };
