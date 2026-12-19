@@ -653,6 +653,7 @@ function App() {
 
             // Shared Cloud Registry for Weekly Champions
             const [weeklyChampionsMap, setWeeklyChampionsMap] = useState({});
+            const [weeklyChampionsLoaded, setWeeklyChampionsLoaded] = useState(false);
 
             useEffect(() => {
                 if (typeof db === 'undefined' || !db) return;
@@ -665,7 +666,11 @@ function App() {
                                 setWeeklyChampionsMap(weeks);
                             } catch(e) {}
                         }
-                    }, err => console.warn('Weekly champions sync listener error:', err));
+                        setWeeklyChampionsLoaded(true);
+                    }, err => {
+                        console.warn('Weekly champions sync listener error:', err);
+                        setWeeklyChampionsLoaded(true);
+                    });
                     return () => unsub();
                 } catch(e) {}
             }, []);
@@ -680,8 +685,11 @@ function App() {
                     const nextSat22 = typeof getNextSaturday22PM === 'function' ? getNextSaturday22PM(now) : (now + (7 * 86400000));
                     const nextSatMidnight = typeof getNextSaturdayMidnight === 'function' ? getNextSaturdayMidnight(now) : (nextSat22 + (2 * 3600000));
 
-                    // Target crowning at Saturday 22:00
-                    const targetCrowning = activeUserData.nextWeeklyCrowning || activeUserData.nextWeeklyReset || lastSat22;
+                    // Target crowning at Saturday 22:00 (fix if accidentally stored as midnight 00:00)
+                    let targetCrowning = activeUserData.nextWeeklyCrowning || activeUserData.nextWeeklyReset || lastSat22;
+                    if (targetCrowning && new Date(targetCrowning).getHours() === 0) {
+                        targetCrowning = targetCrowning - (2 * 3600000);
+                    }
                     let targetReset = activeUserData.nextWeeklyReset || nextSatMidnight;
                     if (targetReset && new Date(targetReset).getHours() === 22) {
                         targetReset = targetReset + (2 * 3600000);
@@ -691,6 +699,8 @@ function App() {
 
                     // PHASE 1: At Saturday 22:00 -> Crown Single Official Champion via Shared Cloud Registry
                     if (now >= targetCrowning) {
+                        if (typeof db !== 'undefined' && db && !weeklyChampionsLoaded) return;
+
                         const existingOfficialWin = weeklyChampionsMap[crowningWeekKey];
                         const currentChampBadge = (activeUserData.badges || []).find(b => (typeof b === 'object' && b && b.id === 'b_weekly_champ'));
                         const userWonWeeks = Array.isArray(currentChampBadge?.wonWeeks) ? currentChampBadge.wonWeeks : [];
@@ -704,9 +714,14 @@ function App() {
                         const newWeekPointsAfter22 = calculatePointsInWindow(activeUserData, completedWeekEnd, now);
 
                         if (!existingOfficialWin && (activeUserData.lastCrownedWeekEnd || 0) < targetCrowning) {
+                            const expectedFriends = (activeUserData.friends || []).filter(f => f && f.username && f.username !== globalState.activeUser);
+                            const allFriendsLoaded = expectedFriends.every(f => Boolean(liveFriends && liveFriends[f.username]));
+                            if (!allFriendsLoaded) return;
+
                             // First online client crowns the definitive winner
                             const pointsAfter22 = now > completedWeekEnd ? calculatePointsInWindow(activeUserData, completedWeekEnd, now) : 0;
-                            const currentPointsUpTo22 = Math.max(0, (activeUserData.weeklyPoints || 0) - pointsAfter22);
+                            const userHasStalePoints = (activeUserData.nextWeeklyReset || 0) <= completedWeekStart;
+                            const currentPointsUpTo22 = userHasStalePoints ? 0 : Math.max(0, (activeUserData.weeklyPoints || 0) - pointsAfter22);
                             const userHistoricalPts = calculatePointsInWindow(activeUserData, completedWeekStart, completedWeekEnd);
                             const userWeeklyPts = Math.max(currentPointsUpTo22, userHistoricalPts);
 
@@ -714,16 +729,18 @@ function App() {
                             let topName = activeUserData.name || globalState.activeUser;
                             let topPts = userWeeklyPts;
 
-                            const friendsArr = Object.values(liveFriends || {});
-                            friendsArr.forEach(f => {
+                            expectedFriends.forEach(ef => {
+                                const f = liveFriends[ef.username];
+                                if (!f) return;
                                 const fAfter22 = now > completedWeekEnd ? calculatePointsInWindow(f, completedWeekEnd, now) : 0;
-                                const fCurrentUpTo22 = Math.max(0, (f.weeklyPoints || 0) - fAfter22);
+                                const fHasStalePoints = (f.nextWeeklyReset || 0) <= completedWeekStart;
+                                const fCurrentUpTo22 = fHasStalePoints ? 0 : Math.max(0, (f.weeklyPoints || 0) - fAfter22);
                                 const fHistPts = calculatePointsInWindow(f, completedWeekStart, completedWeekEnd);
-                                const fPts = Math.max(fCurrentUpTo22, f.crownedWeekPoints || 0, fHistPts);
+                                const fPts = Math.max(fCurrentUpTo22, fHistPts);
                                 if (fPts > topPts) {
                                     topPts = fPts;
-                                    topUsername = f.username || f.id;
-                                    topName = f.name || f.username;
+                                    topUsername = f.username || f.id || ef.username;
+                                    topName = f.name || f.username || ef.name || ef.username;
                                 }
                             });
 
@@ -737,9 +754,22 @@ function App() {
                                 const updatedWeeks = { ...weeklyChampionsMap, [crowningWeekKey]: newRecord };
                                 setWeeklyChampionsMap(updatedWeeks);
                                 if (typeof db !== 'undefined' && db) {
-                                    db.collection('task_attachments').doc('system_weekly_champions_doc').set({
-                                        weeks_json: JSON.stringify(updatedWeeks)
-                                    }, { merge: true }).catch(e => console.warn('Failed to record weekly champion:', e));
+                                    const champRef = db.collection('task_attachments').doc('system_weekly_champions_doc');
+                                    champRef.get().then(snap => {
+                                        let serverWeeks = {};
+                                        if (snap.exists && snap.data()?.weeks_json) {
+                                            try { serverWeeks = JSON.parse(snap.data().weeks_json); } catch(e) {}
+                                        }
+                                        if (serverWeeks[crowningWeekKey]) {
+                                            setWeeklyChampionsMap(serverWeeks);
+                                            return;
+                                        }
+                                        const mergedWeeks = { ...serverWeeks, [crowningWeekKey]: newRecord };
+                                        setWeeklyChampionsMap(mergedWeeks);
+                                        return champRef.set({
+                                            weeks_json: JSON.stringify(mergedWeeks)
+                                        }, { merge: true });
+                                    }).catch(e => console.warn('Failed to record weekly champion:', e));
                                 }
                             }
                         } else if (existingOfficialWin) {
@@ -821,7 +851,7 @@ function App() {
                 checkCrowningAndMidnightReset();
                 const crowningTimerId = setInterval(checkCrowningAndMidnightReset, 30 * 1000);
                 return () => clearInterval(crowningTimerId);
-            }, [globalState.activeUser, activeUserData?.nextWeeklyCrowning, activeUserData?.nextWeeklyReset, activeUserData?.weeklyPoints, activeUserData?.lastCrownedWeekEnd]);
+            }, [globalState.activeUser, activeUserData?.nextWeeklyCrowning, activeUserData?.nextWeeklyReset, activeUserData?.weeklyPoints, activeUserData?.lastCrownedWeekEnd, weeklyChampionsLoaded, weeklyChampionsMap, liveFriends]);
 
 
             useEffect(() => {
