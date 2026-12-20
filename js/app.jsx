@@ -8102,7 +8102,14 @@ function App() {
                                                 const progressPct = Math.max(2, (points / topPoints) * 100);
                                                 const gap = topUserPoints - points;
                                                 const champBadge = (u.badges || []).find(b => b.id === 'b_weekly_champ');
-                                                let champCount = Array.isArray(champBadge?.wonWeeks) ? champBadge.wonWeeks.length : (champBadge?.count || 0);
+                                                const uKey = u.isMe ? globalState.activeUser : (u.username || u.name);
+                                                const officialWonWeeks = Object.entries(weeklyChampionsMap || {})
+                                                    .filter(([, rec]) => rec && (rec.winner === uKey || rec.winnerName === u.name))
+                                                    .map(([wk]) => wk);
+                                                const badgeWonWeeks = Array.isArray(champBadge?.wonWeeks) ? champBadge.wonWeeks : [];
+                                                let champCount = (badgeWonWeeks.length > 0 || officialWonWeeks.length > 0)
+                                                    ? new Set([...badgeWonWeeks, ...officialWonWeeks]).size
+                                                    : (champBadge?.count || 0);
                                                 if (champCount === 0) {
                                                     if (u.isMe || u.username === 'שליי' || u.name === 'שלי') champCount = 5;
                                                     else if (u.username && u.username.includes('ענבר')) champCount = 4;

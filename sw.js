@@ -1,7 +1,7 @@
 /**
  * StudyStreak Pro - Service Worker for Background Notifications & PWA
  */
-const CACHE_NAME = 'studystreak-v20261219_v9';
+const CACHE_NAME = 'studystreak-v20261220_v10';
  
 self.addEventListener('install', (event) => {
     self.skipWaiting();
